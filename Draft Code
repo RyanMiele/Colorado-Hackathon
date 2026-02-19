@@ -1,0 +1,663 @@
+        
+        
+        
+ ## Colorado Hackathon
+        
+        
+        
+    library(arrow)  
+        
+        
+        tracking <- open_dataset("/Users/ryanmiele/Downloads/tracking.parquet")
+        events <- open_dataset("/Users/ryanmiele/Downloads/events.parquet")
+        stints <- open_dataset("/Users/ryanmiele/Downloads/stints.parquet")
+        
+        
+        tracking <- tracking %>% 
+          collect()  
+        events <- events %>% 
+          collect()  
+        stints <- stints %>% 
+          collect()  
+        
+        strength_state <- stints%>%
+          reframe(game_id,game_stint,n_home_skaters,n_away_skaters)%>%
+          distinct(game_id,game_stint,.keep_all = TRUE)%>%
+        mutate(strength = paste0(pmax(n_home_skaters, n_away_skaters), 
+                                 "v", 
+                                 pmin(n_home_skaters, n_away_skaters)))
+        
+        
+        
+        
+        events_with_state <- left_join(events, strength_state, by = c("game_id","game_stint"))
+        events_with_tracking <- left_join(events_with_state, tracking, by = c("game_id", "sl_event_id"))  
+        
+        
+        ## Only include Offensive Zone
+        filtered_events <- events_with_tracking%>%
+          filter(x_adj > 25 )
+
+    
+          
+          # Create a dataset of just faceoffs
+          faceoffs <- events_with_state %>%
+          filter(event_type == "faceoff") %>%
+          select(game_id, period, game_stint, faceoff_time = period_time)%>%
+          distinct()
+          
+        
+        # Join back and filter
+          no_faceoffs <- filtered_events %>%
+          left_join(faceoffs, 
+                    by = c("game_id", "period", "game_stint"),
+                    relationship = "many-to-many") %>%
+          group_by(game_id, period, game_stint, sl_event_id) %>%
+          filter(
+            is.na(faceoff_time) | 
+              all(period_time - faceoff_time > 3 | period_time - faceoff_time < 0)
+          ) %>%
+          ungroup() %>%
+          select(-faceoff_time) %>%
+          distinct()%>%
+            ## filter out players that have duplicate rows for tracking
+            filter(player_id.x != player_id.y | is.na(player_id.y))
+          
+          
+
+        tracking_wide <- no_faceoffs %>%
+          filter(has_tracking_data == 1) %>%
+          group_by(game_id, sl_event_id) %>%
+          mutate(player_num = row_number()) %>%
+          pivot_wider(
+            names_from = player_num,
+            values_from = c(tracking_x, tracking_y, player_id.y, team_id.y),  # added player_id.y and team_name
+            names_glue = "{.value}_player{player_num}")
+          
+        
+       # distance_calcs <- tracking_wide%>%
+       #   mutate(
+       #     # Distance from puck carrier to net
+       #     distance_to_net = sqrt((89 - x_adj)^2 + (0 - y_adj)^2),
+       #     
+       #     # Angle from puck carrier to net
+       #     angle_to_net = atan2(0 - y_adj, 89 - x_adj) * 180 / pi,
+       #     
+       #     # Distance calculations
+       #     distance_player1 = sqrt((tracking_x_player1 - x)^2 + (tracking_y_player1 - y)^2),
+       #     distance_player2 = sqrt((tracking_x_player2 - x)^2 + (tracking_y_player2 - y)^2),
+       #     distance_player3 = sqrt((tracking_x_player3 - x)^2 + (tracking_y_player3 - y)^2),
+       #     distance_player4 = sqrt((tracking_x_player4 - x)^2 + (tracking_y_player4 - y)^2),
+       #     distance_player5 = sqrt((tracking_x_player5 - x)^2 + (tracking_y_player5 - y)^2),
+       #     distance_player6 = sqrt((tracking_x_player6 - x)^2 + (tracking_y_player6 - y)^2),
+       #     distance_player7 = sqrt((tracking_x_player7 - x)^2 + (tracking_y_player7 - y)^2),
+       #     distance_player8 = sqrt((tracking_x_player8 - x)^2 + (tracking_y_player8 - y)^2),
+       #     distance_player9 = sqrt((tracking_x_player9 - x)^2 + (tracking_y_player9 - y)^2),
+       #     distance_player10 = sqrt((tracking_x_player10 - x)^2 + (tracking_y_player10 - y)^2),
+       #     distance_player11 = sqrt((tracking_x_player11 - x)^2 + (tracking_y_player11 - y)^2),
+       #     distance_player12 = sqrt((tracking_x_player12 - x)^2 + (tracking_y_player12 - y)^2),
+       #     
+       #     # Angle calculations (in radians, convert to degrees)
+       #     angle_player1 = atan2(tracking_y_player1 - y, tracking_x_player1 - x) * 180 / pi,
+       #     angle_player2 = atan2(tracking_y_player2 - y, tracking_x_player2 - x) * 180 / pi,
+       #     angle_player3 = atan2(tracking_y_player3 - y, tracking_x_player3 - x) * 180 / pi,
+       #     angle_player4 = atan2(tracking_y_player4 - y, tracking_x_player4 - x) * 180 / pi,
+       #     angle_player5 = atan2(tracking_y_player5 - y, tracking_x_player5 - x) * 180 / pi,
+       #     angle_player6 = atan2(tracking_y_player6 - y, tracking_x_player6 - x) * 180 / pi,
+       #     angle_player7 = atan2(tracking_y_player7 - y, tracking_x_player7 - x) * 180 / pi,
+       #     angle_player8 = atan2(tracking_y_player8 - y, tracking_x_player8 - x) * 180 / pi,
+       #     angle_player9 = atan2(tracking_y_player9 - y, tracking_x_player9 - x) * 180 / pi,
+       #     angle_player10 = atan2(tracking_y_player10 - y, tracking_x_player10 - x) * 180 / pi,
+       #     angle_player11 = atan2(tracking_y_player11 - y, tracking_x_player11 - x) * 180 / pi,
+       #     angle_player12 = atan2(tracking_y_player12 - y, tracking_x_player12 - x) * 180 / pi
+       #   )
+       #  
+       #  
+       
+       
+       
+       
+       
+        
+       # Filter to one play
+       one_play <- tracking_wide %>%
+         filter(game_id == "00b0366a-95c6-5250-2dae-e3dd5c4198bc", sl_event_id == "117")
+       
+       # Reshape data to get all player positions in one dataframe
+       player_positions <- data.frame(
+         x = c(one_play$tracking_x_player1, one_play$tracking_x_player2, 
+               one_play$tracking_x_player3, one_play$tracking_x_player4,
+               one_play$tracking_x_player5, one_play$tracking_x_player6,
+               one_play$tracking_x_player7, one_play$tracking_x_player8,
+               one_play$tracking_x_player9, one_play$tracking_x_player10),
+         y = c(one_play$tracking_y_player1, one_play$tracking_y_player2,
+               one_play$tracking_y_player3, one_play$tracking_y_player4,
+               one_play$tracking_y_player5, one_play$tracking_y_player6,
+               one_play$tracking_y_player7, one_play$tracking_y_player8,
+               one_play$tracking_y_player9, one_play$tracking_y_player10),
+         team = c(one_play$team_id.y_player1, one_play$team_id.y_player2,
+                  one_play$team_id.y_player3, one_play$team_id.y_player4,
+                  one_play$team_id.y_player5, one_play$team_id.y_player6,
+                  one_play$team_id.y_player7, one_play$team_id.y_player8,
+                  one_play$team_id.y_player9, one_play$team_id.y_player10)
+       ) %>%
+         filter(!is.na(x) & !is.na(y))
+       
+       
+       # Get puck carrier's team
+       puck_carrier_team <- unique(one_play$team_id.x)
+       
+     
+       # Filter teammates only and add puck carrier coordinates
+       teammates <- player_positions %>%
+         filter(team == puck_carrier_team) %>%
+         mutate(
+           puck_x = -one_play$x_adj[1],
+           puck_y = one_play$y[1]
+         )
+       
+       # Plot
+       ggplot() +
+         # Rink outline
+         geom_rect(aes(xmin = -100, xmax = 0, ymin = -42.5, ymax = 42.5), 
+                   fill = "white", color = "black", linewidth = 2) +
+         # Blue lines
+         geom_segment(aes(x = -25, xend = -25, y = -42.5, yend = 42.5), 
+                      color = "blue", linewidth = 1.5) +
+         # Goal lines
+         geom_segment(aes(x = -89, xend = -89, y = -42.5, yend = 42.5), 
+                      color = "red", linewidth = 1) +
+         # Dotted lines to teammates
+         geom_segment(data = teammates, 
+                      aes(x = puck_x, y = puck_y, xend = x, yend = y),
+                      linetype = "dotted", color = "gray50", linewidth = 0.8) +
+         # Players
+         geom_point(data = player_positions, aes(x = x, y = y, color = team), 
+                    size = 5) +
+         # Puck carrier
+         geom_point(data = one_play, aes(x = -x_adj, y = y), 
+                    color = "black", size = 6, shape = 17) +
+         # Net
+         geom_point(aes(x = -89, y = 0), color = "red", size = 8, shape = 15) +
+         coord_fixed() +
+         theme_minimal() +
+         labs(title = "Hockey Rink - Player Positions",
+              x = "X Coordinate", y = "Y Coordinate")
+        
+       
+       
+       
+       reduce_tracking <- tracking_wide%>%
+         #filter(game_id == "00b0366a-95c6-5250-2dae-e3dd5c4198bc")%>%
+         filter(event_type == "shot" |
+                  event_type == "pass" |
+                  event_type == "reception")%>%
+         select(-tracking_x_player12,-tracking_x_player13,-tracking_x_player14,-tracking_x_player15,
+                -tracking_x_player16,-tracking_x_player17,-tracking_x_player18,-tracking_x_player19,
+                -tracking_y_player12,-tracking_y_player13,-tracking_y_player14,-tracking_y_player15,
+                -tracking_y_player16,-tracking_y_player17,-tracking_y_player18,-tracking_y_player19)
+       
+       
+       
+       
+       
+       
+       # 
+       # dt <- as.data.table(reduce_tracking)
+       # 
+       # # Get the puck carrier's team for each event
+       # puck_carrier_team <- dt[, .(puck_team = first(team_id.x)), by = .(game_id, sl_event_id)]
+       # dt <- dt[puck_carrier_team, on = c("game_id", "sl_event_id")]
+       # 
+       # # Extract this row's player x, y, and team (the non-NA tracking values)
+       # x_cols <- paste0("tracking_x_player", 1:11)
+       # y_cols <- paste0("tracking_y_player", 1:11)
+       # team_cols <- paste0("team_id.y_player", 1:11)
+       # 
+       # dt[, row_x := fcoalesce(tracking_x_player1, tracking_x_player2, tracking_x_player3,
+       #                         tracking_x_player4, tracking_x_player5, tracking_x_player6,
+       #                         tracking_x_player7, tracking_x_player8, tracking_x_player9,
+       #                         tracking_x_player10, tracking_x_player11)]
+       # 
+       # dt[, row_y := fcoalesce(tracking_y_player1, tracking_y_player2, tracking_y_player3,
+       #                         tracking_y_player4, tracking_y_player5, tracking_y_player6,
+       #                         tracking_y_player7, tracking_y_player8, tracking_y_player9,
+       #                         tracking_y_player10, tracking_y_player11)]
+       # 
+       # dt[, row_team := fcoalesce(team_id.y_player1, team_id.y_player2, team_id.y_player3,
+       #                            team_id.y_player4, team_id.y_player5, team_id.y_player6,
+       #                            team_id.y_player7, team_id.y_player8, team_id.y_player9,
+       #                            team_id.y_player10, team_id.y_player11)]
+       # 
+       # # Split into teammates and opponents
+       # teammates <- dt[row_team == puck_team & !is.na(row_x)]
+       # opponents <- dt[row_team != puck_team & !is.na(row_x)]
+       # 
+       # # Join teammates with opponents on same event to check blocking
+       # lanes <- opponents[teammates, on = c("game_id", "sl_event_id"), allow.cartesian = TRUE]
+       # 
+       # # Calculate passing lanes from puck carrier (x, y) to teammate (i.row_x, i.row_y)
+       # # Check if opponent (row_x, row_y) is in the lane
+       # lanes[, `:=`(
+       #   dx = i.row_x - x,
+       #   dy = i.row_y - y,
+       #   lane_length = sqrt((i.row_x - x)^2 + (i.row_y - y)^2),
+       #   pdx = row_x - x,
+       #   pdy = row_y - y
+       # )]
+       # 
+       # lanes[, `:=`(
+       #   ux = dx / lane_length,
+       #   uy = dy / lane_length
+       # )]
+       # 
+       # lanes[, `:=`(
+       #   projection = pdx * ux + pdy * uy,
+       #   perp_distance = abs(pdx * uy - pdy * ux)
+       # )]
+       # 
+       # lanes[, in_lane := projection > 0 & projection < lane_length & perp_distance <= 3]
+       # 
+       # # For each teammate, count if their lane is blocked
+       # teammate_lanes <- lanes[, .(lane_blocked = any(in_lane, na.rm = TRUE)), 
+       #                         by = .(game_id, sl_event_id, i.row_x, i.row_y)]
+       # 
+       # # Summarise per event
+       # lane_summary <- teammate_lanes[, .(
+       #   total_passing_lanes = .N,
+       #   blocked_lanes = sum(lane_blocked),
+       #   open_lanes = sum(!lane_blocked)
+       # ), by = .(game_id, sl_event_id)]
+       # 
+       # 
+       # 
+       # 
+       # 
+       # 
+       # # Add shot lane calculation
+       # # Net is always at (89, 0) using x_adj coordinate
+       # 
+       # # For opponents only, check if they block the shot lane
+       # shot_lanes <- dt[row_team != puck_team & !is.na(row_x), .(
+       #   game_id, sl_event_id, x_adj, y_adj, row_x, row_y
+       # )]
+       # 
+       # # Calculate shot lane from puck carrier (x_adj, y_adj) to net (89, 0)
+       # # Check if opponent (row_x, row_y) is in the lane
+       # shot_lanes[, `:=`(
+       #   dx = 89 - x_adj,
+       #   dy = 0 - y_adj,
+       #   lane_length = sqrt((89 - x_adj)^2 + (0 - y_adj)^2),
+       #   pdx = row_x - x_adj,
+       #   pdy = row_y - y_adj
+       # )]
+       # 
+       # shot_lanes[, `:=`(
+       #   ux = dx / lane_length,
+       #   uy = dy / lane_length
+       # )]
+       # 
+       # shot_lanes[, `:=`(
+       #   projection = pdx * ux + pdy * uy,
+       #   perp_distance = abs(pdx * uy - pdy * ux)
+       # )]
+       # 
+       # shot_lanes[, in_lane := projection > 0 & projection < lane_length & perp_distance <= 3]
+       # 
+       # # Summarise per event - is shot lane blocked?
+       # shot_lane_summary <- shot_lanes[, .(
+       #   shot_lane_blocked = any(in_lane, na.rm = TRUE),
+       #   n_defenders_blocking_shot = sum(in_lane, na.rm = TRUE)
+       # ), by = .(game_id, sl_event_id)]
+       # 
+       # # Join back to lane_summary
+       # lane_summary <- lane_summary[shot_lane_summary, on = c("game_id", "sl_event_id")]
+       # 
+       # 
+       
+       
+       
+       
+       library(data.table)
+       
+       dt <- as.data.table(reduce_tracking)
+       
+       # Get the puck carrier's team for each event
+       puck_carrier_team <- dt[, .(puck_team = first(team_id.x)), by = .(game_id, sl_event_id)]
+       dt <- dt[puck_carrier_team, on = c("game_id", "sl_event_id")]
+       
+       # Extract this row's player x, y, team, and player_id
+       x_cols <- paste0("tracking_x_player", 1:11)
+       y_cols <- paste0("tracking_y_player", 1:11)
+       team_cols <- paste0("team_id.y_player", 1:11)
+       player_cols <- paste0("player_id.y_player", 1:11)
+       
+       dt[, row_x := fcoalesce(tracking_x_player1, tracking_x_player2, tracking_x_player3,
+                               tracking_x_player4, tracking_x_player5, tracking_x_player6,
+                               tracking_x_player7, tracking_x_player8, tracking_x_player9,
+                               tracking_x_player10, tracking_x_player11)]
+       
+       dt[, row_y := fcoalesce(tracking_y_player1, tracking_y_player2, tracking_y_player3,
+                               tracking_y_player4, tracking_y_player5, tracking_y_player6,
+                               tracking_y_player7, tracking_y_player8, tracking_y_player9,
+                               tracking_y_player10, tracking_y_player11)]
+       
+       dt[, row_team := fcoalesce(team_id.y_player1, team_id.y_player2, team_id.y_player3,
+                                  team_id.y_player4, team_id.y_player5, team_id.y_player6,
+                                  team_id.y_player7, team_id.y_player8, team_id.y_player9,
+                                  team_id.y_player10, team_id.y_player11)]
+       
+       dt[, row_player_id := fcoalesce(player_id.y_player1, player_id.y_player2, player_id.y_player3,
+                                       player_id.y_player4, player_id.y_player5, player_id.y_player6,
+                                       player_id.y_player7, player_id.y_player8, player_id.y_player9,
+                                       player_id.y_player10, player_id.y_player11)]
+       
+       # Split into teammates and opponents
+       teammates <- dt[row_team == puck_team & !is.na(row_x)]
+       opponents <- dt[row_team != puck_team & !is.na(row_x)]
+       
+       # Join teammates with opponents on same event to check blocking
+       lanes <- opponents[teammates, on = c("game_id", "sl_event_id"), allow.cartesian = TRUE]
+       
+       # Calculate passing lanes from puck carrier (x, y) to teammate (i.row_x, i.row_y)
+       # Check if opponent (row_x, row_y) is in the lane
+       lanes[, `:=`(
+         dx = i.row_x - x,
+         dy = i.row_y - y,
+         lane_length = sqrt((i.row_x - x)^2 + (i.row_y - y)^2),
+         pdx = row_x - x,
+         pdy = row_y - y
+       )]
+       
+       lanes[, `:=`(
+         ux = dx / lane_length,
+         uy = dy / lane_length
+       )]
+       
+       lanes[, `:=`(
+         projection = pdx * ux + pdy * uy,
+         perp_distance = abs(pdx * uy - pdy * ux)
+       )]
+       
+       lanes[, in_lane := projection > 0 & projection < lane_length & perp_distance <= 3]
+       
+       # For each teammate, get which players are blocking and their IDs
+       teammate_lanes <- lanes[, .(
+         lane_blocked = any(in_lane, na.rm = TRUE),
+         blocking_player_ids = paste(row_player_id[in_lane == TRUE], collapse = ", ")
+       ), by = .(game_id, sl_event_id, i.row_x, i.row_y)]
+       
+       # Clean up empty blocking_player_ids
+       teammate_lanes[blocking_player_ids == "", blocking_player_ids := NA_character_]
+       
+       # Summarise per event
+       lane_summary <- teammate_lanes[, .(
+         total_passing_lanes = .N,
+         blocked_lanes = sum(lane_blocked),
+         open_lanes = sum(!lane_blocked)
+       ), by = .(game_id, sl_event_id)]
+       
+       # Add shot lane calculation with blocker IDs
+       shot_lanes <- dt[row_team != puck_team & !is.na(row_x), .(
+         game_id, sl_event_id, x_adj, y_adj, row_x, row_y, row_player_id
+       )]
+       
+       # Calculate shot lane from puck carrier (x_adj, y_adj) to net (89, 0)
+       shot_lanes[, `:=`(
+         dx = 89 - x_adj,
+         dy = 0 - y_adj,
+         lane_length = sqrt((89 - x_adj)^2 + (0 - y_adj)^2),
+         pdx = row_x - x_adj,
+         pdy = row_y - y_adj
+       )]
+       
+       shot_lanes[, `:=`(
+         ux = dx / lane_length,
+         uy = dy / lane_length
+       )]
+       
+       shot_lanes[, `:=`(
+         projection = pdx * ux + pdy * uy,
+         perp_distance = abs(pdx * uy - pdy * ux)
+       )]
+       
+       shot_lanes[, in_lane := projection > 0 & projection < lane_length & perp_distance <= 3]
+       
+       # Summarise per event - is shot lane blocked and by whom?
+       shot_lane_summary <- shot_lanes[, .(
+         shot_lane_blocked = any(in_lane, na.rm = TRUE),
+         n_defenders_blocking_shot = sum(in_lane, na.rm = TRUE),
+         shot_blocking_player_ids = paste(row_player_id[in_lane == TRUE], collapse = ", ")
+       ), by = .(game_id, sl_event_id)]
+       
+       # Clean up empty shot_blocking_player_ids
+       shot_lane_summary[shot_blocking_player_ids == "", shot_blocking_player_ids := NA_character_]
+       
+       # Join back to lane_summary
+       lane_summary <- lane_summary[shot_lane_summary, on = c("game_id", "sl_event_id")]
+       
+       
+      
+       
+       
+       ### CHANGE CHANGE ######## 
+       condense <-reduce_tracking%>%
+         reframe(game_id,sl_event_id, x_adj,y_adj)
+       
+       new_shot_lane_summary <- left_join(shot_lane_summary,condense, by = c("game_id", "sl_event_id"))
+       
+       
+       condensed_shot_lane_summary <- new_shot_lane_summary%>%
+         rename(i.row_x = x_adj,
+                i.row_y = y_adj,
+                lane_blocked = shot_lane_blocked,
+                blocking_player_ids = shot_blocking_player_ids)%>%
+         reframe(game_id,sl_event_id,i.row_x,i.row_y,lane_blocked,blocking_player_ids)%>%
+         distinct()
+       
+       
+       
+       all_lanes <- rbind(condensed_shot_lane_summary,teammate_lanes)
+       
+       all_lanes <- all_lanes%>%
+         mutate(i.row_x = abs(i.row_x))
+       
+       # Separate the comma-separated blocking_player_ids into multiple rows
+       all_lanes_separated <- all_lanes %>%
+         separate_rows(blocking_player_ids, sep = ", ")%>%
+         filter(!is.na(blocking_player_ids))%>%
+         filter(blocking_player_ids != "NA")
+       
+       # If you want to remove rows where blocking_player_ids is NA (no blocker)
+      
+       
+       
+       
+       
+       # Filter to one play
+       one_play <- reduce_tracking %>%
+         filter(sl_event_id == "60")
+       
+       # Reshape data to get all player positions in one dataframe
+       player_positions <- data.frame(
+         x = c(one_play$tracking_x_player1, one_play$tracking_x_player2, 
+               one_play$tracking_x_player3, one_play$tracking_x_player4,
+               one_play$tracking_x_player5, one_play$tracking_x_player6,
+               one_play$tracking_x_player7, one_play$tracking_x_player8,
+               one_play$tracking_x_player9, one_play$tracking_x_player10),
+         y = c(one_play$tracking_y_player1, one_play$tracking_y_player2,
+               one_play$tracking_y_player3, one_play$tracking_y_player4,
+               one_play$tracking_y_player5, one_play$tracking_y_player6,
+               one_play$tracking_y_player7, one_play$tracking_y_player8,
+               one_play$tracking_y_player9, one_play$tracking_y_player10),
+         team = c(one_play$team_id.y_player1, one_play$team_id.y_player2,
+                  one_play$team_id.y_player3, one_play$team_id.y_player4,
+                  one_play$team_id.y_player5, one_play$team_id.y_player6,
+                  one_play$team_id.y_player7, one_play$team_id.y_player8,
+                  one_play$team_id.y_player9, one_play$team_id.y_player10)
+       ) %>%
+         filter(!is.na(x) & !is.na(y))
+       
+       
+       # Get puck carrier's team
+       puck_carrier_team <- unique(one_play$team_id.x)
+       
+       
+       # Filter teammates only and add puck carrier coordinates
+       teammates <- player_positions %>%
+         filter(team == puck_carrier_team) %>%
+         mutate(
+           puck_x = -one_play$x_adj[1],
+           puck_y = one_play$y[1]
+         )
+       
+       # Plot
+       ggplot() +
+         # Rink outline
+         geom_rect(aes(xmin = -100, xmax = 0, ymin = -42.5, ymax = 42.5), 
+                   fill = "white", color = "black", linewidth = 2) +
+         # Blue lines
+         geom_segment(aes(x = -25, xend = -25, y = -42.5, yend = 42.5), 
+                      color = "blue", linewidth = 1.5) +
+         # Goal lines
+         geom_segment(aes(x = -89, xend = -89, y = -42.5, yend = 42.5), 
+                      color = "red", linewidth = 1) +
+         # Dotted lines to teammates with arrows (shortened)
+         geom_segment(data = teammates %>% 
+                        mutate(
+                          # Calculate direction and shorten by ~5 units
+                          dist = sqrt((-x - puck_x)^2 + (y - puck_y)^2),
+                          xend_adj = puck_x + (-x - puck_x) * (dist - 3) / dist,
+                          yend_adj = puck_y + (y - puck_y) * (dist - 3) / dist
+                        ),
+                      aes(x = puck_x, y = puck_y, xend = xend_adj, yend = yend_adj),
+                      linetype = "dotted", color = "gray50", linewidth = 0.8,
+                      arrow = arrow(length = unit(0.5, "cm"), type = "closed")) +
+         # Dotted line for Shot Lane with arrow (shortened)
+         geom_segment(data = teammates[1,] %>%
+                        mutate(
+                          dist = sqrt((-89 - puck_x)^2 + (0 - puck_y)^2),
+                          xend_adj = puck_x + (-89 - puck_x) * (dist - 3) / dist,
+                          yend_adj = puck_y + (0 - puck_y) * (dist - 3) / dist
+                        ),
+                      aes(x = puck_x, y = puck_y, xend = xend_adj, yend = yend_adj),
+                      linetype = "dotted", color = "red", linewidth = 0.8,
+                      arrow = arrow(length = unit(0.5, "cm"), type = "closed")) +
+         # Players
+         geom_point(data = player_positions, aes(x = -x, y = y, color = team), 
+                    size = 5) +
+         # Puck carrier
+         geom_point(data = one_play, aes(x = -x_adj, y = y), 
+                    color = "black", size = 9, shape = 17) +
+         # Net
+         geom_point(aes(x = -89, y = 0), color = "red", size = 8, shape = 15) +
+         coord_fixed() +
+         theme_minimal() +
+         labs(title = "Hockey Rink - Player Positions",
+              x = "X Coordinate", y = "Y Coordinate")
+       
+       
+       
+   ## Getting Shot Location xGs    
+       
+       shots_df <- filtered_events%>%
+         reframe(game_id,sl_event_id,event_type,outcome,flags,description,x_adj,y_adj,sl_xg_all_shots)%>%
+         filter(event_type == "shot")%>%
+         filter(!is.na(sl_xg_all_shots))%>%
+         distinct()
+       
+       
+       library(mgcv)  # for GAM modeling
+       library(data.table)
+       
+       
+       
+       
+       # Use binomial family with logit link for probabilities
+       xg_model <- gam(sl_xg_all_shots  ~ s(x_adj, y_adj), 
+                       data = shots_df, 
+                       family = binomial(link = "logit"))
+       
+       
+       
+       
+       
+       # Predict xG for all target locations (where pass/shot is going)
+       all_lanes_xg <- all_lanes_separated %>%
+         mutate(
+           predicted_xG = predict(xg_model, 
+                                  newdata = data.frame(x_adj = i.row_x, 
+                                                       y_adj = i.row_y),
+                                  type = "response"),
+           predicted_xG = round(predicted_xG, 4)
+         )
+       
+       
+       str(all_lanes_xg)
+       
+       
+       
+       
+       
+       # Predictions will automatically be between 0 and 1
+       teammate_positions[, predicted_xG := predict(xg_model, 
+                                                    newdata = data.frame(x_adj = teammate_x_adj, 
+                                                                         y_adj = teammate_y_adj),
+                                                    type = "response")]
+       teammate_positions[, predicted_xG := round(predicted_xG, 4)]
+       
+       
+       # Join with passing lane data to see which lanes are blocked
+       teammate_xG <- all_lanes %>%
+         teammate_xG <- teammate_lanes %>%
+         left_join(teammate_positions, 
+                   by = c("game_id", "sl_event_id", 
+                          "i.row_x" = "teammate_x_adj", 
+                          "i.row_y" = "teammate_y_adj"))
+       
+      
+       teammate_xG$predicted_xG <- format(teammate_xG$predicted_xG, scientific = FALSE)
+       teammate_xG$predicted_xG <- as.numeric(teammate_xG$predicted_xG)
+       
+       
+       str(teammate_xG)
+       
+       # You might want to adjust xG based on whether the lane is blocked
+       teammate_xG[, adjusted_xG := ifelse(lane_blocked, predicted_xG * .5, predicted_xG)]
+       
+       # Summarize best passing options per event
+       best_passes <- teammate_xG[, .SD[which.max(adjusted_xG)], 
+                                  by = .(game_id, sl_event_id)]
+       
+       # Or get summary stats per event
+       passing_options <- teammate_xG[, .(
+         n_teammates = .N,
+         max_xG = max(predicted_xG, na.rm = TRUE),
+         max_adjusted_xG = max(adjusted_xG, na.rm = TRUE),
+         avg_xG = mean(predicted_xG, na.rm = TRUE),
+         n_open_lanes = sum(!lane_blocked),
+         best_open_xG = max(ifelse(!lane_blocked, predicted_xG, 0), na.rm = TRUE)
+       ), by = .(game_id, sl_event_id)]
+       
+       
+       
+       grid <- expand.grid(
+         x_adj = seq(100, 0, length.out = 100),
+         y_adj = seq(-42.5, 42.5, length.out = 100)
+       )
+       grid$predicted_xG <- predict(xg_model, newdata = grid)
+       
+       # Plot xG heatmap
+       ggplot(grid, aes(x = x_adj, y = y_adj, fill = predicted_xG)) +
+         geom_tile() +
+         scale_fill_gradient2(low = "blue", mid = "yellow", high = "red", 
+                              midpoint = 0.1) +
+         coord_fixed() +
+         theme_minimal() +
+         labs(title = "Expected Goals Heatmap", fill = "xG")
+       
+       
+       
+       
+       
+       
